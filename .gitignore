@@ -1,0 +1,17 @@
+__pycache__/
+*.egg-info/
+build/
+dist/
+dist-standalone/
+.pytest_cache/
+.claude/
+# Game files, captures and recordings never belong here.
+DataRefs.txt
+Commands.txt
+*.dat
+*.xpcap
+*.xpcap.open
+*.3dheat
+*.parquet
+*.png
+!*/app/assets/*.png

@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "heat3d-ext-xplane"
+version = "0.1.0"
+description = "Read-only X-Plane 12 flight recorder: every dataref, every other aircraft, failures and events, into .3dheat for the 3DHeat viewer"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Holdi601" }]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "pyarrow>=14"]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+heat3d-xplane = "heat3d_ext_xplane.cli:main"
+
+[project.gui-scripts]
+heat3d-xplane-app = "heat3d_ext_xplane.standalone_spec:run"
+
+[tool.setuptools]
+packages = ["heat3d_ext_xplane", "heat3d_ext_xplane.app"]
+
+[tool.setuptools.package-data]
+"heat3d_ext_xplane.app" = ["assets/*"]

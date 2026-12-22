@@ -1,0 +1,8 @@
+{
+  "spec": "heat3d_ext_xplane.standalone_spec",
+  "collect_submodules": ["numpy", "pyarrow"],
+  "platforms": {
+    "windows-x64": {"build": true, "tested": false, "note": "X-Plane 12 (Steam and Laminar installer); tested against a fake X-Plane only"},
+    "linux-x64": {"build": true, "tested": false, "note": "X-Plane 12 native; tested against a fake X-Plane only"}
+  }
+}
