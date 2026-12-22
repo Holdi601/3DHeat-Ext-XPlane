@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.1.0
+
+- First release: a read-only X-Plane 12 flight recorder (`heat3d-xplane record [--watch] | convert | watch |
+  inventory | status`, app buttons *Record X-Plane flights* (tray), *Convert*, *Status*, *Inventory*). Every
+  dataref from the install's DataRefs.txt over UDP RREF/RPOS and the local Web API, every other aircraft for its
+  whole life, failures with their cause, crashes, fire, takeoffs and landings, pilot commands, weather and the
+  recorder's own cost, into one `.3dheat` per flight. Only RREF/RPOS and Web API reads are ever sent: Tacview and
+  other data-output users keep working (tested).
+- Standalone builds for Windows and Linux (CI), smoke-run on every push.
