@@ -28,7 +28,14 @@ Command line:
    dataref element at a rate, `RPOS` for the own position as doubles. These two are the only datagrams the recorder
    can send (`protocol.ReadOnlySocket` refuses every other kind). Requests go 100 at a time, 100 ms apart, as the
    document asks (X-Plane takes about 148 a frame). Answers carry up to 183 values a datagram. The recorder listens
-   on its own fixed port (49077), so a recorder that was stopped hard and started again receives the same stream.
+   on its own ephemeral port on localhost (the last run's port when it is free, so a recorder that was stopped hard
+   and started again receives the same stream), never 49000-49010, 49707 or 8086. On exit it stops (freq 0) exactly
+   the subscriptions its socket made.
+
+Other users of X-Plane's data keep working: the recorder never sends DATA/DSEL/USEL, never changes the Data Output
+screen or the addresses X-Plane sends data to (ISE4/ISE6), writes nothing into the X-Plane folder or its
+preferences, and leaves port 49000-49003 to X-Plane and its listeners. Tacview's X-Plane plugin runs inside X-Plane
+and is not affected; RREF answers go only to the socket that asked.
 2. **Web API** (X-Plane 12.1.1 and up, port 8086): lists every dataref X-Plane has at that moment, including those
    of plugins and third-party aircraft that are not in DataRefs.txt; sends whole arrays, strings and doubles; pushes
    changes 10 times a second; reports which commands are active (pilot inputs). Only GET requests and

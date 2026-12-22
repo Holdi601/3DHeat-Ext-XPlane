@@ -201,6 +201,27 @@ class Cost:
         return doc
 
 
+def _port_file() -> Path:
+    return config.folder() / "last_port.json"
+
+
+def last_port() -> int:
+    """The port the last recorder used, if it is an ephemeral one (else 0: let the system choose)."""
+    try:
+        p = int(json.loads(_port_file().read_text(encoding="utf-8")).get("port", 0))
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return p if p >= protocol.EPHEMERAL_MIN and p not in protocol.FORBIDDEN_PORTS else 0
+
+
+def remember_port(port: int) -> None:
+    try:
+        _port_file().parent.mkdir(parents=True, exist_ok=True)
+        _port_file().write_text(json.dumps({"port": port}), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def self_command() -> list[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable, "heat3d-xplane"]
@@ -366,13 +387,16 @@ class Recorder:
         self.clock = Clock()
         self.refs = refs
         self.header = header or {}
-        # A fixed port of our own: X-Plane answers to the port a request came from and goes on sending until told
-        # to stop, so a recorder that was killed and started again gets the same stream instead of a second one.
+        # Our own ephemeral port: X-Plane answers to the port a request came from and goes on sending until told
+        # to stop. The last run's port is tried first, so a recorder that was killed and started again gets the
+        # same stream instead of a second one; never an X-Plane port (protocol.FORBIDDEN_PORTS).
         host, port = cfg.get("host", "127.0.0.1"), int(cfg.get("port", protocol.XPLANE_PORT))
+        want = int(cfg.get("listen_port", 0) or 0) or last_port()
         try:
-            self.sock = protocol.ReadOnlySocket(host, port, ("127.0.0.1", int(cfg.get("listen_port", 49077))))
+            self.sock = protocol.ReadOnlySocket(host, port, ("127.0.0.1", want))
         except OSError:
             self.sock = protocol.ReadOnlySocket(host, port)
+        remember_port(self.sock.port)
         self.websd = WebSide(self) if str(cfg.get("route", "auto")).lower() != "udp" else None
         has_web = self.websd.probe() if (self.websd is not None and web is None) else bool(web)
         self.plan = plan_mod.make(refs, cfg, has_web)
@@ -474,15 +498,8 @@ class Recorder:
         self.ask_basics(now)
 
     def stop_all(self) -> None:
-        """Unsubscribe (freq 0) everything asked for, so X-Plane stops sending when the recorder ends."""
-        self.sock.send(protocol.rpos_request(0))
-        for tier in ("own", "ai", "state", "slow"):
-            for k, n in self.plan.udp_elements(tier):
-                self.sock.send(protocol.rref_request(0, k, n))
-                if k % protocol.BATCH == 0:
-                    time.sleep(0.05)
-        for k, n in self.watch_keys.items():
-            self.sock.send(protocol.rref_request(0, k, n))
+        """Stop (freq 0) exactly what this recorder's socket subscribed, so X-Plane stops sending when it ends."""
+        self.sock.stop_all()
 
     # ------------------------------------------------------------ receiving
 

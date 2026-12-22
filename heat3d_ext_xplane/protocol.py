@@ -9,7 +9,10 @@ The recorder sends exactly two kinds of datagram to port 49000, both requests to
           float AGL (m), pitch, true heading, roll (deg), vx east, vy up, vz south (m/s), P, Q, R (rad/s).
 
 Nothing else is ever built: `ReadOnlySocket.send` refuses any datagram that is not one of these two (no DREF, CMND,
-DATA, VEHX, FAIL ...). X-Plane's documented limit: about 148 requests per frame, so they go in batches of 100 with
+DATA, DSEL, USEL, ISE4, ISE6, VEHX, FAIL ...), so X-Plane's Data Output screen and its output addresses are never
+touched and other users of the interface (Tacview's X-Plane plugin, apps listening to X-Plane's data output) keep
+working. The recorder binds its own ephemeral port on localhost - never 49000-49010, 49707 or 8086 - and X-Plane
+answers RREF/RPOS to that socket only. A stop (RREF with freq 0) only goes for indices this socket subscribed. X-Plane's documented limit: about 148 requests per frame, so they go in batches of 100 with
 100 ms between (`BATCH`, `BATCH_GAP_S`).
 """
 
@@ -25,6 +28,11 @@ BATCH = 100
 BATCH_GAP_S = 0.1
 MAX_PAIRS = 183
 ALLOWED = (b"RREF\0", b"RPOS\0")
+#: Ports X-Plane and the tools around it use (X-Plane in/out 49000-49010 incl. RakNet, beacon 49707, Web API 8086):
+#: never bound by the recorder.
+FORBIDDEN_PORTS = frozenset(range(49000, 49011)) | {49707, 8086}
+#: The system's ephemeral range (Windows and Linux defaults overlap from here up).
+EPHEMERAL_MIN = 49152
 
 RPOS_FORMAT = "<dddffffffffff"
 RPOS_SIZE = struct.calcsize(RPOS_FORMAT)
@@ -93,17 +101,53 @@ class ReadOnlySocket:
             self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 << 20)
         except OSError:
             pass
+        if bind[1] and (bind[1] in FORBIDDEN_PORTS or bind[1] < EPHEMERAL_MIN):
+            bind = (bind[0], 0)
         self.sock.bind(bind)
+        self.port = self.sock.getsockname()[1]
+        if self.port in FORBIDDEN_PORTS:  # the system never hands these out; refuse to go on if it did
+            self.sock.close()
+            raise OSError(f"refused to use port {self.port}: X-Plane or another tool needs it")
         self.sock.setblocking(False)
         self.sent = 0
+        #: index -> dataref of every RREF this socket asked for and did not stop yet
+        self.subscribed: dict[int, str] = {}
+        self.rpos_on = False
 
     def send(self, datagram: bytes) -> None:
         check_read_only(datagram)
+        if datagram.startswith(b"RREF\0"):
+            freq, index = struct.unpack_from("<ii", datagram, 5)
+            if freq == 0:
+                if index not in self.subscribed:
+                    return  # never stop what this socket did not ask for
+                self.subscribed.pop(index)
+            else:
+                self.subscribed[index] = datagram[13:].split(b"\0", 1)[0].decode("ascii", "replace")
+        else:
+            on = datagram[5:].split(b"\0", 1)[0] not in (b"0", b"")
+            if not on and not self.rpos_on:
+                return
+            self.rpos_on = on
         try:
             self.sock.sendto(datagram, self.target)
             self.sent += 1
         except OSError:
             pass
+
+    def stop_all(self, pause_every: int = BATCH, pause_s: float = 0.05) -> int:
+        """Stop (freq 0) exactly the subscriptions this socket made, and its RPOS; returns how many."""
+        n = 0
+        for index, name in list(self.subscribed.items()):
+            self.send(rref_request(0, index, name))
+            n += 1
+            if pause_every and n % pause_every == 0:
+                import time
+
+                time.sleep(pause_s)
+        if self.rpos_on:
+            self.send(rpos_request(0))
+        return n
 
     def recv_all(self, limit: int = 20000) -> list[bytes]:
         out: list[bytes] = []

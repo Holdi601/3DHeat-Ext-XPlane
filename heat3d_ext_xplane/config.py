@@ -28,7 +28,7 @@ DEFAULTS = {
     "host": "127.0.0.1",
     "port": 49000,
     "web_port": 8086,
-    "listen_port": 49077,
+    "listen_port": 0,  # 0: an ephemeral port (the last run's if free); never an X-Plane port
     "rates": {"own": "auto", "ai": "auto", "state": "auto", "slow": "auto"},
     "route": "auto",
     "commands": True,

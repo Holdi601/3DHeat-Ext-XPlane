@@ -394,3 +394,69 @@ def test_live_web_api_subscribes_and_only_reads(tmp_path, fast):
     m = _members(out, tmp_path)
     strings = pq.read_table(m["strings"]).to_pylist()
     assert any(s["Dataref"] == "laminar/c172/fuel/selector" for s in strings)
+
+
+# ------------------------------------------------------------------ other users of X-Plane's data keep working
+
+
+NEVER = (b"DATA", b"DSEL", b"USEL", b"DCOC", b"UCOC", b"DREF", b"CMND", b"ISE4", b"ISE6", b"VEHX", b"VEHS", b"FAIL",
+         b"RECO", b"RESE", b"ACFN", b"PREL", b"ACPR", b"SIMO", b"OBJN", b"OBJL", b"ALRT", b"SOUN", b"QUIT", b"SHUT")
+
+
+def test_static_only_rref_rpos_and_web_get_subscribe():
+    """(a) Only RREF/RPOS datagrams and Web API GET/subscribe are ever sent - checked on the code and the guards."""
+    for label in NEVER:
+        with pytest.raises(protocol.WriteRefused):
+            protocol.check_read_only(label + b"\0" + b"\0" * 40)
+    pkg = Path(protocol.__file__).parent
+    for f in pkg.rglob("*.py"):
+        if f.parent.name == "app":
+            continue
+        src = f.read_text(encoding="utf-8")
+        for label in NEVER:
+            assert f'b"{label.decode()}' not in src, (f.name, label)  # no such datagram is ever built
+        assert "sendto(" not in src or f.name == "protocol.py", f.name  # every datagram goes through the guard
+    web = (pkg / "webapi.py").read_text(encoding="utf-8")
+    assert set(re.findall(r'\.request\("(\w+)"', web)) == {"GET"}
+    assert webapi.ALLOWED_WS == {"dataref_subscribe_values", "dataref_unsubscribe_values",
+                                 "command_subscribe_is_active", "command_unsubscribe_is_active"}
+
+
+def test_bound_port_is_ephemeral_and_never_an_xplane_port(tmp_path):
+    """(b) The recorder's own socket: an ephemeral port, never 49000-49010, 49707, 8086 - even when asked for one."""
+    _h, refs = synth.refs()
+    for asked in (0, 49000, 49001, 49002, 49003, 8086, 49707, 1234):
+        cfg = json.loads(json.dumps(config.DEFAULTS))
+        cfg.update(route="udp", listen_port=asked)
+        rec = recorder.Recorder(cfg, refs, tmp_path / "caps", web=False, log=lambda s: None)
+        port = rec.sock.sock.getsockname()[1]
+        assert port not in protocol.FORBIDDEN_PORTS
+        assert asked == 0 or port != asked  # a fixed or X-Plane port asked for is replaced by an ephemeral one
+        assert rec.sock.port == port
+        rec.sock.close()
+    assert {49000, 49001, 49002, 49003} <= protocol.FORBIDDEN_PORTS
+    assert config.DEFAULTS["listen_port"] == 0
+
+
+def test_stop_sends_freq0_only_for_our_own_indices(tmp_path, fast):
+    """(c) On stop: freq 0 for exactly the indices this socket subscribed, nothing for anyone else's."""
+    fake = synth.FakeXPlane(None)
+    rec = _recorder(tmp_path, fake)
+    _drive(rec, fake, 1.0)
+    fake.pump()
+    ours = {struct.unpack_from("<i", d, 9)[0] for d in fake.received
+            if d[:5] == b"RREF\0" and struct.unpack_from("<i", d, 5)[0] > 0}
+    before = len(fake.received)
+    rec.finish()
+    fake.pump()
+    stops = [d for d in fake.received[before:] if d[:5] == b"RREF\0"]
+    assert stops and all(struct.unpack_from("<i", d, 5)[0] == 0 for d in stops)
+    assert {struct.unpack_from("<i", d, 9)[0] for d in stops} == ours
+    assert not fake.subs
+    # a stop for an index this socket never asked for is not sent at all
+    s = protocol.ReadOnlySocket("127.0.0.1", fake.port)
+    s.send(protocol.rref_request(0, 4242, "sim/time/paused"))
+    s.send(protocol.rpos_request(0))
+    assert s.sent == 0
+    s.close()
+    fake.close()
