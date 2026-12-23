@@ -52,7 +52,8 @@ def captures_dir() -> Path:
 
 
 def default_out() -> Path:
-    return paths.data_dir() / "recordings"
+    """Where converted flights go: the 3DHeat library's own folder for the game (it lists them by itself)."""
+    return paths.converted_dir("xplane")
 
 
 def load(path: Path | None = None, write_default: bool = True) -> dict:

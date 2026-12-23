@@ -356,6 +356,8 @@ class Converter:
     def __init__(self, path: Path, out: Path, install: Path | None = None, log=print, raw: bool = True,
                  airport_list=None, work: Path | None = None):
         self.path, self.out, self.install, self.log, self.with_raw = Path(path), Path(out), install, log, raw
+        # `<out>/xplane`, or `out` itself when it is the game's folder already (the library's `converted/xplane`).
+        self.game_out = self.out if self.out.name == "xplane" else self.out / "xplane"
         self.airport_list = airport_list
         self.work = work
 
@@ -445,7 +447,7 @@ class Converter:
         own_keys_arr = np.array(own_keys, dtype=np.int64)
 
         stem_tmp = "xplane-" + self.path.stem
-        work = self.work or (self.out / "xplane" / f".work-{self.path.stem}")
+        work = self.work or (self.game_out / f".work-{self.path.stem}")
         work.mkdir(parents=True, exist_ok=True)
         self.writers = Writers(work, stem_tmp, own_names, self.with_raw)
         self.failed: dict[int, str] = {}
@@ -999,7 +1001,7 @@ class Converter:
         info_doc = {"game": "xplane", "source": self.path.name,
                     "converter": {"name": "heat3d-xplane", "version": __version__}, "match": stem, "map": name.map,
                     "mode": name.mode, "started": doc["started"]}
-        path = simtable.finish(work, stem, info_doc, name, self.out / "xplane")
+        path = simtable.finish(work, stem, info_doc, name, self.game_out)
         shutil.rmtree(work, ignore_errors=True)
         self.log(f"written: {path}")
         return path

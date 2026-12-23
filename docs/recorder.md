@@ -12,7 +12,7 @@ the recorder (and its Web API answers "forbidden"). Nothing else needs to be ins
 
 App: start **3DHeat X-Plane**, choose **Record X-Plane flights**, press **Start recording**, fly. The recorder sits
 in the tray. When a flight ends (a new flight, another aircraft, a crash reset, or X-Plane closed) the file is
-written to `%LOCALAPPDATA%\3DHeat\recordings\xplane\<Airport>\`.
+written to `%LOCALAPPDATA%\3DHeat\converted\xplane\<Airport>\`.
 
 Command line:
 
