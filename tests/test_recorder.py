@@ -159,6 +159,8 @@ def test_convert_a_flight(tmp_path):
     m = _members(path, tmp_path)
     assert {"table", "match", "flight", "props", "strings", "units", "events", "raw"} <= set(m)
     t = pq.read_table(m["table"])
+    verdict = json.loads(t.schema.metadata[b"heat3d_check"])  # is the recording whole?
+    assert verdict["game"] == "xplane" and {c["id"]: c["ok"] for c in verdict["checks"]}["people"] is True
     meta = t.schema.metadata
     hint = json.loads(meta[b"heat3d"])
     assert hint["geo"]["lat0"] == 50.0 and hint["geo"]["lon0"] == 9.0
@@ -292,8 +294,11 @@ def test_governor_steps_an_auto_tier_down(tmp_path, fast):
     # own rate stays
     fake = synth.FakeXPlane(None, frame_period=lambda subs: 0.0166 if subs < 600 else 0.025)
     rec = _recorder(tmp_path, fake, rates={"own": "30"})
-    _drive(rec, fake, 2.5)
-    notes = [d for d in rec.governor.decisions]
+    notes = rec.governor.decisions
+    for _ in range(40):  # the decision, not a stretch of wall clock: a busy PC gets fewer steps done in it
+        _drive(rec, fake, 0.5)
+        if any(d["tier"] == "state" and d["action"].startswith("rate down") for d in notes):
+            break
     assert any(d["tier"] == "state" and d["action"].startswith("rate down") for d in notes), notes
     assert rec.plan.hz["state"] < 10 and rec.plan.hz["own"] == 30
     rec.finish()
