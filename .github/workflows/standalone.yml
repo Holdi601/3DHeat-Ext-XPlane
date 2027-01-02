@@ -101,7 +101,7 @@ jobs:
         shell: bash
         run: |
           py=$(command -v python3 || command -v python)
-          archive=$(ls pkg/*.zip pkg/*.tar.gz 2>/dev/null | head -1)
+          archive=$(find pkg -name '*.zip' -o -name '*.tar.gz' | head -n 1)
           $py -I tools/check_package.py run "$archive" example
 
   draft:
