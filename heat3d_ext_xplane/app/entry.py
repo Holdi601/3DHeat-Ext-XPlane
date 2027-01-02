@@ -102,12 +102,18 @@ def status_doc(spec: Spec, game_key: str | None = None) -> dict:
 
 
 def _jobs(spec: Spec, levels: Path, found: dict, *, game_key: str | None, ids: list[str], states: set[str],
-          content: bool, say) -> list[tuple]:
-    """(game spec, install, state, build, is content) for every map and content entry chosen."""
+          content: bool, say, missing: list[dict]) -> list[tuple]:
+    """(game spec, install, state, build, is content) for every map and content entry chosen. What was asked for by
+    name and cannot be extracted goes into `missing` ({"id", "detail"}): a failure, never a run with nothing to do."""
     jobs = []
     wanted = {i.lower(): i for i in ids}  # map ids in any case: `MP_Alps` is `mp_alps`
     named: set[str] = set()
+    gone: dict[str, str] = {}
+    absent: list[str] = []
     searched = False
+    if game_key and not any(g.key == game_key for g in spec.games):
+        missing.append({"id": game_key, "detail": f"no game named {game_key!r} (`status` lists them)"})
+        return jobs
     for g in spec.games:
         has_maps = g.maps is not None and g.extract is not None
         has_content = g.contents is not None and g.extract_content is not None
@@ -115,8 +121,7 @@ def _jobs(spec: Spec, levels: Path, found: dict, *, game_key: str | None, ids: l
             continue
         game = found.get(g.key)
         if game is None:
-            if game_key or ids:
-                say(f"{g.label} not found")
+            absent.append(g.label)
             continue
         searched = True
         st = game_status(g, game, levels, spec.id, spec.version)
@@ -127,6 +132,8 @@ def _jobs(spec: Spec, levels: Path, found: dict, *, game_key: str | None, ids: l
                     named.add(key)
                 if m.source is not None and (key in wanted or m.state in states):
                     jobs.append((g, game, m, st["build"], False))
+                elif key in wanted:
+                    gone[key] = f"{wanted[key]!r} is no longer in {g.label}"
         if has_content:
             for c in st["_content_states"]:
                 key = (CONTENT + c.id).lower()
@@ -134,10 +141,23 @@ def _jobs(spec: Spec, levels: Path, found: dict, *, game_key: str | None, ids: l
                     named.add(key)
                 if c.source is not None and (key in wanted or (content and c.state in states)):
                     jobs.append((g, game, c, st["build"], True))
-    if searched:
-        for key, given in wanted.items():
-            if key not in named:
-                say(f"no map or content named {given!r} (`status` lists them)")
+                elif key in wanted:
+                    gone[key] = f"{wanted[key]!r} is no longer in {g.label}"
+    not_found = f"{', '.join(absent)} not found: choose its folder first" if absent else ""
+    if game_key and not_found:
+        missing += [{"id": i, "detail": not_found} for i in ids or [game_key]]
+        return jobs
+    made = {(CONTENT + m.id if is_content else m.id).lower() for _g, _game, m, _b, is_content in jobs}
+    for key, given in wanted.items():
+        if key in made:
+            continue
+        if key in gone:
+            why = gone[key]
+        elif key in named or searched:
+            why = f"no map or content named {given!r} (`status` lists them)" + (f"; {not_found}" if not_found else "")
+        else:
+            why = not_found or f"{spec.name} reads no maps"
+        missing.append({"id": given, "detail": why})
     return jobs
 
 
@@ -174,14 +194,20 @@ def extract(spec: Spec, *, game_key: str | None, ids: list[str], states: set[str
     found = game_folders(spec)
     emit = (lambda d: print(json.dumps(d), flush=True)) if progress_json else (lambda d: None)
     say = log or ((lambda s: print(s, file=sys.stderr, flush=True)) if progress_json else (lambda s: print(s, flush=True)))
-    jobs = _jobs(spec, levels, found, game_key=game_key, ids=ids, states=states, content=content, say=say)
-    if not jobs:
+    missing: list[dict] = []
+    jobs = _jobs(spec, levels, found, game_key=game_key, ids=ids, states=states, content=content, say=say,
+                 missing=missing)
+    if not jobs and not missing:
         say("nothing to extract" if spec.has_maps() or spec.has_content() else f"{spec.name} reads no maps; nothing to extract")
         emit({"event": "start", "total": 0})
         emit({"event": "done", "ok": 0, "failed": 0})
         return 0
-    emit({"event": "start", "total": len(jobs)})
+    emit({"event": "start", "total": len(jobs) + len(missing)})
     done, failed = run_jobs(spec, levels, jobs, emit, say)
+    for i, m in enumerate(missing, len(jobs) + 1):
+        say(f"failed {m['id']}: {m['detail']}")
+        emit({"event": "map", "index": i, "id": m["id"], "state": "failed", "detail": m["detail"]})
+    failed += missing
     emit({"event": "done", "ok": len(done), "failed": len(failed)})
     say(f"{len(done)} extracted, {len(failed)} failed")
     return 1 if failed else 0

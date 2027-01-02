@@ -178,7 +178,33 @@ def test_extract_takes_map_ids_in_any_case(tmp_path, capsys):
     code, out = run(spec, "extract", "BRAVO", "MP_ALPS", capsys=capsys)
     assert code == 0 and "2 extracted" in out and "no map" not in out
     code, out = run(spec, "extract", "Charlie", capsys=capsys)
-    assert code == 0 and "no map or content named 'Charlie'" in out and "nothing to extract" in out
+    assert code == 1 and "no map or content named 'Charlie'" in out and "0 extracted, 1 failed" in out
+
+
+def test_extract_of_what_is_not_there_fails_and_says_why(tmp_path, capsys):
+    # Once exit 0 and "0 failed": a program that reads the events took an extract of nothing for a finished one.
+    spec = fake_spec(make_game(tmp_path, maps=("alpha",)))
+
+    def events(*argv, of=spec):
+        code, out = run(of, "extract", *argv, "--progress-json", capsys=capsys)
+        return code, [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+
+    code, e = events("charlie", "alpha")
+    assert code == 1 and [(x["id"], x["state"]) for x in e if x["event"] == "map"] == [("alpha", "ok"), ("charlie", "failed")]
+    assert e[0]["total"] == 2 and e[-1] == {"event": "done", "ok": 1, "failed": 1}
+    code, e = events("--game", "other", "--new")
+    assert code == 1 and "no game named 'other'" in e[1]["detail"]
+    nowhere = fake_spec(tmp_path / "nowhere")
+    for argv in (("--game", "fake", "--new"), ("--game", "fake", "alpha"), ("alpha",)):
+        code, e = events(*argv, of=nowhere)
+        assert code == 1 and "Fake Game not found" in e[1]["detail"] and e[-1]["failed"] == 1, argv
+    # Nothing new is no failure.
+    code, e = events("--new")
+    assert code == 0 and e[-1] == {"event": "done", "ok": 0, "failed": 0}
+    # A map the game no longer has.
+    next(p for p in tmp_path.rglob("alpha.map")).unlink()
+    code, e = events("alpha")
+    assert code == 1 and e[1]["state"] == "failed" and "alpha" in e[1]["detail"]
 
 
 def test_map_recorded_in_another_case_and_content_output_versions(tmp_path):
